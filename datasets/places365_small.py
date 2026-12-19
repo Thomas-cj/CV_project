@@ -18,11 +18,19 @@ GAUSSIAN_NOISE_LEVELS = {
 
 # Severity 1 (low) -> 5 (high) brightness multipliers via torchvision adjust_brightness (1.0 = unchanged)
 # For dark-to-bright instead of increasing brightening, swap to e.g. {1: 0.25, 2: 0.5, 3: 1.0, 4: 1.5, 5: 2.0}
+# BRIGHTNESS_LEVELS = {
+#     1: 1.2,
+#     2: 1.4,
+#     3: 1.6,
+#     4: 1.8,
+#     5: 2.0,
+# }
+
 BRIGHTNESS_LEVELS = {
-    1: 1.2,
-    2: 1.4,
-    3: 1.6,
-    4: 1.8,
+    1: 0.25,
+    2: 0.5,
+    3: 1.0,
+    4: 1.5,
     5: 2.0,
 }
 
