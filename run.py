@@ -7,28 +7,46 @@ from models import get_model_required_size, load_model_config
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="deit_tiny")
-    p.add_argument("--dataset", default="cifar10")
+    p.add_argument("--dataset", default="places365_small")
     p.add_argument("--data-root", default="./data")
     p.add_argument("--output-dir", default="./outputs")
     p.add_argument("--epochs", type=int, default=20)
     p.add_argument("--batch-size", type=int, default=None)
     p.add_argument("--lr", type=float, default=None)
     p.add_argument("--pretrained", action="store_true")
-    p.add_argument("--blur", action="store_true")
-    p.add_argument("--blur-kernel", type=int, default=5)
-    p.add_argument("--blur-sigma", type=float, default=2.0)
+    p.add_argument("--corruption", type=str, default="none", choices=["none", "noise", "brightness"], help="Test-time corruption type")
+    p.add_argument("--level", type=int, default=None, choices=[1, 2, 3, 4, 5], help="Corruption severity level (1-5); required when --corruption is not 'none'")
     p.add_argument("--save-path", type=str, default=None, help="Custom path to save the model checkpoint")
     p.add_argument("--checkpoint", type=str, default=None, help="Path to a saved checkpoint to load")
     p.add_argument("--eval-only", action="store_true", help="Skip training and only evaluate the loaded checkpoint")
     args = p.parse_args()
 
-    data_cfg = load_dataset_config(args.dataset, args.data_root, get_model_required_size(args.model), blur=args.blur, kernel_size=args.blur_kernel, sigma=args.blur_sigma)
+    if args.corruption == "none" and args.level is not None:
+        p.error("--level can only be used when --corruption is set (noise or brightness).")
+    if args.corruption != "none" and args.level is None:
+        p.error("--level (1-5) is required when --corruption is not 'none'.")
+
+    noise_level = args.level if args.corruption == "noise" else None
+    brightness_level = args.level if args.corruption == "brightness" else None
+
+    data_cfg = load_dataset_config(
+        args.dataset,
+        args.data_root,
+        get_model_required_size(args.model),
+        noise_level=noise_level,
+        brightness_level=brightness_level,
+    )
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model_cfg = load_model_config(args.model, data_cfg.num_classes, data_cfg.image_size, args.pretrained, args.lr, args.epochs)
 
     model, opt, sched = model_cfg.model.to(device), model_cfg.optimizer, model_cfg.scheduler
     bs = args.batch_size or data_cfg.batch_size
-    prefix = f"{model_cfg.name}_{data_cfg.name}"
+
+    corr_tag = f"{args.corruption}{args.level}" if args.corruption != "none" else None
+    dataset_tag = data_cfg.name
+    if corr_tag and corr_tag not in dataset_tag:
+        dataset_tag = f"{dataset_tag}_{corr_tag}"
+    prefix = f"{model_cfg.name}_{dataset_tag}"
     run_dir = os.path.join(args.output_dir, prefix)
     os.makedirs(run_dir, exist_ok=True)
 
@@ -83,7 +101,13 @@ def main():
     correct, total = cm.diag().sum().item(), cm.sum().item()
     acc = 100 * correct / total
 
-    lines = [f"Model: {model_cfg.name} | Dataset: {data_cfg.name}", f"Overall Test Accuracy: {acc:.2f}% ({correct}/{total})", "-" * 40, "Per-Class Accuracy:"]
+    corr_desc = f"{args.corruption} (level {args.level})" if args.corruption != "none" else "none"
+    lines = [
+        f"Model: {model_cfg.name} | Dataset: {data_cfg.name} | Corruption: {corr_desc}",
+        f"Overall Test Accuracy: {acc:.2f}% ({correct}/{total})",
+        "-" * 40,
+        "Per-Class Accuracy:",
+    ]
     for i, c in enumerate(classes):
         c_ok, c_tot = cm[i, i].item(), cm[i].sum().item()
         lines.append(f"  {c:<12}: {100 * c_ok / c_tot:.2f}% ({c_ok}/{c_tot})")
@@ -95,8 +119,10 @@ def main():
 
     report = "\n".join(lines)
     print(report)
-    with open(os.path.join(run_dir, f"{prefix}_accuracy_results.txt"), "w") as f:
+    report_path = os.path.join(run_dir, f"{prefix}_accuracy_results.txt")
+    with open(report_path, "w") as f:
         f.write(report + "\n")
+    print(f"Saved evaluation results to: {report_path}")
 
 if __name__ == "__main__":
     main()
