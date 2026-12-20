@@ -7,7 +7,7 @@ severity levels (Clean + 1..5) from eval.py's summary_report.csv file(s).
 Usage:
   # Single model (saves 00_average_all_corruptions + 15 PNGs + 3x5 grid)
   python plot_corruption_metrics.py \
-    --csv ./outputs/resnet18_places365_small_robustness_eval/summary_report.csv \
+    --csv ./outputs/deit_tiny_places365_small_robustness_eval/summary_report.csv \
     --output-dir ./outputs/plots
 
   # Single model, averaged graph only with +/-1 SD band and vector PDF
