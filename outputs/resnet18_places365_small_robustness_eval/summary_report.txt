@@ -1,32 +1,116 @@
 Robustness Evaluation Summary
-=================================================================================
-Model        : resnet18
-Dataset      : places365_small
-Checkpoint   : ./outputs/resnet18_places365_small/resnet18_places365_small_finetuned.pth
-Noise trials : 3 (brightness is deterministic, 1 pass)
-Definition   : Perturbation Robustness = E_{eps ~ E}[ P_{(x,y) ~ D}( f(eps(x)) = f(x) ) ]
+==============================================================================================
+Model             : resnet18
+Dataset           : places365_small
+Checkpoint        : ./outputs/resnet18_places365_small/resnet18_places365_small_finetuned.pth
+Pairings evaluated: 75
+Stochastic trials : 1 (deterministic corruptions always run 1 pass)
+Definition        : Perturbation Robustness = E_{eps ~ E}[ P_{(x,y) ~ D}( f(eps(x)) = f(x) ) ]
 
-Corruption             Lvl | Accuracy Drop(pp) | P(f(e(x))=f(x))  Robust%   Flip%
----------------------------------------------------------------------------------
-clean                    - |   48.50%    +0.00 |          1.0000  100.00%   0.00%
----------------------------------------------------------------------------------
-noise                    1 |   30.84%   +17.65 |          0.4561   45.61%  54.39%
-noise                    2 |   17.03%   +31.47 |          0.2334   23.34%  76.66%
-noise                    3 |    5.89%   +42.61 |          0.0749    7.49%  92.51%
-noise                    4 |    1.61%   +46.89 |          0.0192    1.92%  98.08%
-noise                    5 |    0.59%   +47.91 |          0.0069    0.69%  99.31%
-brightness               1 |   47.47%    +1.03 |          0.8842   88.42%  11.58%
-brightness               2 |   45.57%    +2.93 |          0.7911   79.11%  20.89%
-brightness               3 |   43.32%    +5.18 |          0.7088   70.88%  29.12%
-brightness               4 |   40.20%    +8.30 |          0.6324   63.24%  36.76%
-brightness               5 |   36.87%   +11.63 |          0.5618   56.18%  43.82%
----------------------------------------------------------------------------------
-mean_noise (1-5)         - |   11.20%   +37.30 |          0.1581   15.81%  84.19%
-mean_brightness (1-5)    - |   42.69%    +5.81 |          0.7156   71.56%  28.44%
-mean_all_10              - |   26.94%   +21.56 |          0.4369   43.69%  56.31%
+Corruption                 Cat      Lvl | Accuracy Drop(pp) | P(f(e(x))=f(x))  Robust%   Flip%
+----------------------------------------------------------------------------------------------
+clean                      clean      - |   48.50%    +0.00 |          1.0000  100.00%   0.00%
+----------------------------------------------------------------------------------------------
+gaussian_noise             noise      1 |   30.98%   +17.52 |          0.4571   45.71%  54.29%
+gaussian_noise             noise      2 |   17.01%   +31.49 |          0.2330   23.30%  76.70%
+gaussian_noise             noise      3 |    5.82%   +42.68 |          0.0747    7.47%  92.53%
+gaussian_noise             noise      4 |    1.64%   +46.86 |          0.0195    1.95%  98.05%
+gaussian_noise             noise      5 |    0.60%   +47.90 |          0.0067    0.67%  99.33%
+shot_noise                 noise      1 |   30.52%   +17.98 |          0.4490   44.90%  55.10%
+shot_noise                 noise      2 |   16.38%   +32.12 |          0.2237   22.37%  77.63%
+shot_noise                 noise      3 |    6.82%   +41.68 |          0.0880    8.80%  91.20%
+shot_noise                 noise      4 |    1.87%   +46.62 |          0.0220    2.20%  97.80%
+shot_noise                 noise      5 |    0.97%   +47.53 |          0.0111    1.11%  98.89%
+impulse_noise              noise      1 |   23.27%   +25.23 |          0.3320   33.20%  66.80%
+impulse_noise              noise      2 |   11.11%   +37.39 |          0.1464   14.64%  85.36%
+impulse_noise              noise      3 |    5.49%   +43.01 |          0.0704    7.04%  92.96%
+impulse_noise              noise      4 |    1.27%   +47.22 |          0.0158    1.58%  98.42%
+impulse_noise              noise      5 |    0.59%   +47.91 |          0.0072    0.72%  99.28%
+defocus_blur               blur       1 |   37.30%   +11.20 |          0.5329   53.29%  46.71%
+defocus_blur               blur       2 |   28.29%   +20.21 |          0.3799   37.99%  62.01%
+defocus_blur               blur       3 |   12.09%   +36.41 |          0.1489   14.89%  85.11%
+defocus_blur               blur       4 |    6.91%   +41.59 |          0.0825    8.25%  91.75%
+defocus_blur               blur       5 |    4.69%   +43.81 |          0.0552    5.52%  94.48%
+frosted_glass_blur         blur       1 |   25.25%   +23.25 |          0.3403   34.03%  65.97%
+frosted_glass_blur         blur       2 |   21.21%   +27.29 |          0.2785   27.85%  72.15%
+frosted_glass_blur         blur       3 |    5.36%   +43.13 |          0.0667    6.67%  93.33%
+frosted_glass_blur         blur       4 |    3.96%   +44.54 |          0.0482    4.82%  95.18%
+frosted_glass_blur         blur       5 |    2.63%   +45.87 |          0.0302    3.02%  96.98%
+motion_blur                blur       1 |   22.52%   +25.98 |          0.2993   29.93%  70.07%
+motion_blur                blur       2 |    7.92%   +40.58 |          0.0976    9.76%  90.24%
+motion_blur                blur       3 |    3.99%   +44.51 |          0.0473    4.73%  95.27%
+motion_blur                blur       4 |    4.08%   +44.41 |          0.0482    4.82%  95.18%
+motion_blur                blur       5 |    2.88%   +45.62 |          0.0332    3.32%  96.68%
+zoom_blur                  blur       1 |   31.84%   +16.66 |          0.4413   44.13%  55.87%
+zoom_blur                  blur       2 |   21.88%   +26.62 |          0.2855   28.55%  71.45%
+zoom_blur                  blur       3 |   15.47%   +33.03 |          0.1951   19.51%  80.49%
+zoom_blur                  blur       4 |   12.35%   +36.15 |          0.1512   15.12%  84.88%
+zoom_blur                  blur       5 |    9.81%   +38.68 |          0.1191   11.91%  88.09%
+snow                       weather    1 |   13.82%   +34.68 |          0.1909   19.09%  80.91%
+snow                       weather    2 |    8.39%   +40.10 |          0.1128   11.28%  88.72%
+snow                       weather    3 |    5.41%   +43.09 |          0.0701    7.01%  92.99%
+snow                       weather    4 |    3.41%   +45.09 |          0.0445    4.45%  95.55%
+snow                       weather    5 |    2.30%   +46.20 |          0.0295    2.95%  97.05%
+frost                      weather    1 |   32.95%   +15.55 |          0.4918   49.18%  50.82%
+frost                      weather    2 |   16.25%   +32.25 |          0.2221   22.21%  77.79%
+frost                      weather    3 |    9.02%   +39.47 |          0.1178   11.78%  88.22%
+frost                      weather    4 |    7.06%   +41.44 |          0.0914    9.14%  90.86%
+frost                      weather    5 |    4.57%   +43.93 |          0.0583    5.83%  94.17%
+fog                        weather    1 |   23.13%   +25.36 |          0.3084   30.84%  69.16%
+fog                        weather    2 |   14.55%   +33.95 |          0.1861   18.61%  81.39%
+fog                        weather    3 |    4.52%   +43.98 |          0.0547    5.47%  94.53%
+fog                        weather    4 |    2.95%   +45.55 |          0.0338    3.38%  96.62%
+fog                        weather    5 |    1.68%   +46.82 |          0.0188    1.88%  98.12%
+brightness                 weather    1 |   47.47%    +1.03 |          0.8842   88.42%  11.58%
+brightness                 weather    2 |   45.57%    +2.93 |          0.7911   79.11%  20.89%
+brightness                 weather    3 |   43.32%    +5.18 |          0.7088   70.88%  29.12%
+brightness                 weather    4 |   40.20%    +8.30 |          0.6324   63.24%  36.76%
+brightness                 weather    5 |   36.87%   +11.63 |          0.5618   56.18%  43.82%
+contrast                   digital    1 |   35.16%   +13.33 |          0.5182   51.82%  48.18%
+contrast                   digital    2 |   27.28%   +21.21 |          0.3790   37.90%  62.10%
+contrast                   digital    3 |   16.63%   +31.87 |          0.2175   21.75%  78.25%
+contrast                   digital    4 |    6.38%   +42.12 |          0.0792    7.92%  92.08%
+contrast                   digital    5 |    2.69%   +45.81 |          0.0311    3.11%  96.89%
+elastic                    digital    1 |   22.14%   +26.36 |          0.2954   29.54%  70.46%
+elastic                    digital    2 |   19.09%   +29.41 |          0.2523   25.23%  74.77%
+elastic                    digital    3 |   35.32%   +13.18 |          0.5162   51.62%  48.38%
+elastic                    digital    4 |   25.98%   +22.52 |          0.3618   36.18%  63.82%
+elastic                    digital    5 |   13.85%   +34.64 |          0.1866   18.66%  81.34%
+pixelate                   digital    1 |   47.48%    +1.02 |          0.8390   83.90%  16.10%
+pixelate                   digital    2 |   47.02%    +1.48 |          0.8070   80.70%  19.30%
+pixelate                   digital    3 |   37.51%   +10.99 |          0.5754   57.54%  42.46%
+pixelate                   digital    4 |   20.31%   +28.19 |          0.2907   29.07%  70.93%
+pixelate                   digital    5 |   15.53%   +32.96 |          0.2190   21.90%  78.10%
+jpeg                       digital    1 |   45.87%    +2.62 |          0.7984   79.84%  20.16%
+jpeg                       digital    2 |   44.18%    +4.32 |          0.7401   74.01%  25.99%
+jpeg                       digital    3 |   41.41%    +7.09 |          0.6606   66.06%  33.94%
+jpeg                       digital    4 |   32.84%   +15.66 |          0.4904   49.04%  50.96%
+jpeg                       digital    5 |   21.33%   +27.17 |          0.3025   30.25%  69.75%
+----------------------------------------------------------------------------------------------
+mean_gaussian_noise        noise      - |   11.21%   +37.29 |          0.1582   15.82%  84.18%
+mean_shot_noise            noise      - |   11.31%   +37.19 |          0.1588   15.88%  84.12%
+mean_impulse_noise         noise      - |    8.35%   +40.15 |          0.1143   11.43%  88.57%
+mean_defocus_blur          blur       - |   17.85%   +30.64 |          0.2399   23.99%  76.01%
+mean_frosted_glass_blur    blur       - |   11.68%   +36.82 |          0.1528   15.28%  84.72%
+mean_motion_blur           blur       - |    8.28%   +40.22 |          0.1051   10.51%  89.49%
+mean_zoom_blur             blur       - |   18.27%   +30.23 |          0.2384   23.84%  76.16%
+mean_snow                  weather    - |    6.67%   +41.83 |          0.0896    8.96%  91.04%
+mean_frost                 weather    - |   13.97%   +34.53 |          0.1963   19.63%  80.37%
+mean_fog                   weather    - |    9.37%   +39.13 |          0.1203   12.03%  87.97%
+mean_brightness            weather    - |   42.69%    +5.81 |          0.7156   71.56%  28.44%
+mean_contrast              digital    - |   17.63%   +30.87 |          0.2450   24.50%  75.50%
+mean_elastic               digital    - |   23.28%   +25.22 |          0.3225   32.25%  67.75%
+mean_pixelate              digital    - |   33.57%   +14.93 |          0.5462   54.62%  45.38%
+mean_jpeg                  digital    - |   37.13%   +11.37 |          0.5984   59.84%  40.16%
+----------------------------------------------------------------------------------------------
+mean_cat_noise             noise      - |   10.29%   +38.21 |          0.1438   14.38%  85.62%
+mean_cat_blur              blur       - |   14.02%   +34.48 |          0.1841   18.41%  81.59%
+mean_cat_weather           weather    - |   18.17%   +30.33 |          0.2805   28.05%  71.95%
+mean_cat_digital           digital    - |   27.90%   +20.60 |          0.4280   42.80%  57.20%
+mean_all_75                all        - |   18.08%   +30.42 |          0.2668   26.68%  73.32%
 
 Notes:
   Drop(pp)        = Clean Accuracy - Corrupted Accuracy (percentage points)
   P(f(e(x))=f(x)) = Fraction of validation predictions unchanged vs. clean baseline (1.0 = fully robust)
   Flip%           = 100 * (1 - P(f(e(x))=f(x)))
-  mean_all_10     = Empirical E_{eps ~ E}[P(f(e(x)) = f(x))] assuming uniform E over the 10 pairings
+  mean_all_75     = Empirical E_{eps ~ E}[P(f(e(x)) = f(x))] assuming uniform E over evaluated pairings

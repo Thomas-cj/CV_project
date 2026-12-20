@@ -1,28 +1,24 @@
 #!/usr/bin/env python3
 """
-Evaluate a saved finetuned model across all 10 (corruption, level) pairings:
-  - noise levels 1..5
-  - brightness levels 1..5
+Evaluate a saved finetuned model across all 75 (corruption, level) pairings:
+  15 ImageNet-C corruptions x severity levels 1..5
 
-Uses the repository's existing datasets/models loaders and computes both
-accuracy and perturbation robustness:
+Computes accuracy and perturbation robustness:
     E_{eps ~ E}[ P_{(x, y) ~ D}( f(eps(x)) = f(x) ) ]
 
 Outputs (under <output-dir>/<model>_<dataset>_robustness_eval/):
   - summary_report.txt
   - summary_report.csv
-  - reports/<model>_<dataset_tag>_report.txt  (clean + all 10 pairings, incl. per-class & confusion matrix)
+  - reports/<model>_<dataset_tag>_report.txt  (clean + all evaluated pairings)
 
-
-Usage: 
-
-python eval.py \
-  --model resnet18 \
-  --dataset places365_small \
-  --data-root ./data \
-  --checkpoint ./outputs/resnet18_places365_small/resnet18_places365_small_finetuned.pth \
-  --output-dir ./outputs \
-  --noise-trials 3
+Usage:
+  python eval.py \
+    --model resnet18 \
+    --dataset places365_small \
+    --data-root ./data \
+    --checkpoint ./outputs/resnet18_places365_small/resnet18_places365_small_finetuned.pth \
+    --output-dir ./outputs \
+    --stochastic-trials 1
 """
 
 import argparse
@@ -38,10 +34,83 @@ from tqdm import tqdm
 from datasets import load_dataset_config
 from models import get_model_required_size, load_model_config
 
-PAIRINGS: List[Tuple[str, int]] = (
-    [("noise", lvl) for lvl in range(1, 6)]
-    + [("brightness", lvl) for lvl in range(1, 6)]
+CORRUPTION_CHOICES: Tuple[str, ...] = (
+    "gaussian_noise",
+    "shot_noise",
+    "impulse_noise",
+    "defocus_blur",
+    "frosted_glass_blur",
+    "motion_blur",
+    "zoom_blur",
+    "snow",
+    "frost",
+    "fog",
+    "brightness",
+    "contrast",
+    "elastic",
+    "pixelate",
+    "jpeg",
 )
+
+CORRUPTION_ALIASES: Dict[str, str] = {
+    "noise": "gaussian_noise",
+    "glass_blur": "frosted_glass_blur",
+    "elastic_transform": "elastic",
+    "jpeg_compression": "jpeg",
+}
+
+CORRUPTION_CATEGORIES: Dict[str, str] = {
+    "gaussian_noise": "noise",
+    "shot_noise": "noise",
+    "impulse_noise": "noise",
+    "defocus_blur": "blur",
+    "frosted_glass_blur": "blur",
+    "motion_blur": "blur",
+    "zoom_blur": "blur",
+    "snow": "weather",
+    "frost": "weather",
+    "fog": "weather",
+    "brightness": "weather",
+    "contrast": "digital",
+    "elastic": "digital",
+    "pixelate": "digital",
+    "jpeg": "digital",
+}
+
+CATEGORY_ORDER: Tuple[str, ...] = ("noise", "blur", "weather", "digital")
+
+STOCHASTIC_CORRUPTIONS = frozenset(
+    {
+        "gaussian_noise",
+        "shot_noise",
+        "impulse_noise",
+        "frosted_glass_blur",
+        "motion_blur",
+        "snow",
+        "frost",
+        "fog",
+        "elastic",
+    }
+)
+
+
+def resolve_corruptions(raw_list: List[str]) -> List[str]:
+    if not raw_list or raw_list == ["all"]:
+        return list(CORRUPTION_CHOICES)
+    resolved: List[str] = []
+    seen = set()
+    for name in raw_list:
+        key = name.strip().lower().replace("-", "_").replace(" ", "_")
+        key = CORRUPTION_ALIASES.get(key, key)
+        if key not in CORRUPTION_CHOICES:
+            raise ValueError(
+                f"Unknown corruption '{name}'. Expected 'all' or one of {list(CORRUPTION_CHOICES)} "
+                f"(aliases: {sorted(CORRUPTION_ALIASES)})."
+            )
+        if key not in seen:
+            resolved.append(key)
+            seen.add(key)
+    return resolved
 
 
 def seed_worker(worker_id: int) -> None:
@@ -174,17 +243,18 @@ def format_and_save_pairing_report(
     for i, c in enumerate(classes):
         lines.append(f"{c:<14}" + "".join(f"{cm[i, j].item():>7}" for j in range(n_cls)))
 
-    report_text = "\n".join(lines) + "\n"
     with open(report_path, "w", encoding="utf-8") as f:
-        f.write(report_text)
+        f.write("\n".join(lines) + "\n")
 
 
-def mean_row(label: str, rows: List[Dict[str, Any]], clean_acc: float) -> Dict[str, Any]:
+def mean_row(label: str, category: str, rows: List[Dict[str, Any]], clean_acc: float) -> Dict[str, Any]:
     acc_mean = sum(r["accuracy_pct"] for r in rows) / len(rows)
     rob_mean = sum(r["perturbation_robustness"] for r in rows) / len(rows)
     return {
         "corruption": label,
+        "category": category,
         "level": "-",
+        "stochastic": "-",
         "trials": "-",
         "correct": "-",
         "total": "-",
@@ -204,24 +274,36 @@ def save_summary_reports(
     model_name: str,
     dataset_name: str,
     checkpoint_path: str,
-    noise_trials: int,
+    stochastic_trials: int,
+    corruptions_eval: List[str],
     clean_row: Dict[str, Any],
     pairing_rows: List[Dict[str, Any]],
 ) -> None:
     clean_acc = clean_row["accuracy_pct"]
-    noise_rows = [r for r in pairing_rows if r["corruption"] == "noise"]
-    brightness_rows = [r for r in pairing_rows if r["corruption"] == "brightness"]
 
-    agg_rows = [
-        mean_row("mean_noise (1-5)", noise_rows, clean_acc),
-        mean_row("mean_brightness (1-5)", brightness_rows, clean_acc),
-        mean_row("mean_all_10", pairing_rows, clean_acc),
-    ]
+    corr_agg_rows: List[Dict[str, Any]] = []
+    for corr in corruptions_eval:
+        rows = [r for r in pairing_rows if r["corruption"] == corr]
+        if rows:
+            corr_agg_rows.append(
+                mean_row(f"mean_{corr}", CORRUPTION_CATEGORIES[corr], rows, clean_acc)
+            )
+
+    cat_agg_rows: List[Dict[str, Any]] = []
+    for cat in CATEGORY_ORDER:
+        rows = [r for r in pairing_rows if r["category"] == cat]
+        if rows:
+            cat_agg_rows.append(mean_row(f"mean_cat_{cat}", cat, rows, clean_acc))
+
+    overall_row = mean_row(f"mean_all_{len(pairing_rows)}", "all", pairing_rows, clean_acc)
+    all_agg_rows = corr_agg_rows + cat_agg_rows + [overall_row]
 
     csv_path = os.path.join(eval_dir, "summary_report.csv")
     csv_fields = [
         "corruption",
+        "category",
         "level",
+        "stochastic",
         "trials",
         "correct",
         "total",
@@ -237,31 +319,31 @@ def save_summary_reports(
     with open(csv_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=csv_fields)
         writer.writeheader()
-        for r in [clean_row] + pairing_rows + agg_rows:
+        for r in [clean_row] + pairing_rows + all_agg_rows:
             writer.writerow({k: r[k] for k in csv_fields})
 
     header = (
-        f"{'Corruption':<22} {'Lvl':>3} | {'Accuracy':>8} {'Drop(pp)':>8} | "
+        f"{'Corruption':<26} {'Cat':<8} {'Lvl':>3} | {'Accuracy':>8} {'Drop(pp)':>8} | "
         f"{'P(f(e(x))=f(x))':>15} {'Robust%':>8} {'Flip%':>7}"
     )
     sep = "-" * len(header)
     lines = [
         "Robustness Evaluation Summary",
         "=" * len(header),
-        f"Model        : {model_name}",
-        f"Dataset      : {dataset_name}",
-        f"Checkpoint   : {checkpoint_path}",
-        f"Noise trials : {noise_trials} (brightness is deterministic, 1 pass)",
-        "Definition   : Perturbation Robustness = E_{eps ~ E}[ P_{(x,y) ~ D}( f(eps(x)) = f(x) ) ]",
+        f"Model             : {model_name}",
+        f"Dataset           : {dataset_name}",
+        f"Checkpoint        : {checkpoint_path}",
+        f"Pairings evaluated: {len(pairing_rows)}",
+        f"Stochastic trials : {stochastic_trials} (deterministic corruptions always run 1 pass)",
+        "Definition        : Perturbation Robustness = E_{eps ~ E}[ P_{(x,y) ~ D}( f(eps(x)) = f(x) ) ]",
         "",
         header,
         sep,
     ]
 
     def fmt_row(r: Dict[str, Any]) -> str:
-        lvl_str = str(r["level"])
         return (
-            f"{r['corruption']:<22} {lvl_str:>3} | "
+            f"{r['corruption']:<26} {r['category']:<8} {str(r['level']):>3} | "
             f"{r['accuracy_pct']:7.2f}% {r['accuracy_drop_pp']:+8.2f} | "
             f"{r['perturbation_robustness']:15.4f} {r['perturbation_robustness_pct']:7.2f}% "
             f"{r['flip_rate_pct']:6.2f}%"
@@ -272,8 +354,12 @@ def save_summary_reports(
     for r in pairing_rows:
         lines.append(fmt_row(r))
     lines.append(sep)
-    for r in agg_rows:
+    for r in corr_agg_rows:
         lines.append(fmt_row(r))
+    lines.append(sep)
+    for r in cat_agg_rows:
+        lines.append(fmt_row(r))
+    lines.append(fmt_row(overall_row))
 
     lines += [
         "",
@@ -281,7 +367,7 @@ def save_summary_reports(
         "  Drop(pp)        = Clean Accuracy - Corrupted Accuracy (percentage points)",
         "  P(f(e(x))=f(x)) = Fraction of validation predictions unchanged vs. clean baseline (1.0 = fully robust)",
         "  Flip%           = 100 * (1 - P(f(e(x))=f(x)))",
-        "  mean_all_10     = Empirical E_{eps ~ E}[P(f(e(x)) = f(x))] assuming uniform E over the 10 pairings",
+        f"  mean_all_{len(pairing_rows):<6} = Empirical E_{{eps ~ E}}[P(f(e(x)) = f(x))] assuming uniform E over evaluated pairings",
         "",
     ]
 
@@ -297,7 +383,7 @@ def save_summary_reports(
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Evaluate a finetuned checkpoint across all 10 (noise/brightness, level 1-5) pairings."
+        description="Evaluate a finetuned checkpoint across all 15 ImageNet-C corruptions x levels 1-5."
     )
     p.add_argument("--checkpoint", type=str, required=True, help="Path to saved finetuned checkpoint (.pth)")
     p.add_argument("--model", default="deit_tiny", help="Model name passed to load_model_config")
@@ -307,19 +393,39 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--batch-size", type=int, default=None, help="Override dataset default batch size")
     p.add_argument("--num-workers", type=int, default=2, help="DataLoader num_workers")
     p.add_argument(
+        "--corruptions",
+        nargs="+",
+        default=["all"],
+        help="Corruptions to evaluate ('all' for all 15, or space-separated names)",
+    )
+    p.add_argument(
+        "--levels",
+        nargs="+",
+        type=int,
+        default=[1, 2, 3, 4, 5],
+        choices=[1, 2, 3, 4, 5],
+        help="Severity levels to evaluate (default: 1 2 3 4 5)",
+    )
+    p.add_argument(
+        "--stochastic-trials",
         "--noise-trials",
+        dest="stochastic_trials",
         type=int,
         default=1,
-        help="Monte Carlo passes per Gaussian noise level to estimate E_eps (default: 1)",
+        help="Monte Carlo passes per stochastic corruption level to estimate E_eps (default: 1)",
     )
-    p.add_argument("--seed", type=int, default=42, help="Base RNG seed for reproducible noise draws")
+    p.add_argument("--seed", type=int, default=42, help="Base RNG seed for reproducible draws")
     return p.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    if args.noise_trials < 1:
-        raise ValueError("--noise-trials must be >= 1")
+    if args.stochastic_trials < 1:
+        raise ValueError("--stochastic-trials must be >= 1")
+
+    corruptions = resolve_corruptions(args.corruptions)
+    levels = sorted(set(args.levels))
+    pairings: List[Tuple[str, int]] = [(c, lvl) for c in corruptions for lvl in levels]
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     pin_memory = device.type == "cuda"
@@ -330,14 +436,14 @@ def main() -> None:
         args.dataset,
         args.data_root,
         req_size,
-        noise_level=None,
-        brightness_level=None,
+        corruption=None,
+        level=None,
     )
     bs = args.batch_size or clean_cfg.batch_size
     n_cls = clean_cfg.num_classes
     classes = clean_cfg.classes
 
-    # 2. Build model and load finetuned checkpoint (pretrained=False since checkpoint overwrites weights)
+    # 2. Build model and load finetuned checkpoint
     model_cfg = load_model_config(
         args.model,
         n_cls,
@@ -352,6 +458,7 @@ def main() -> None:
     model.load_state_dict(state_dict)
     model.eval()
     print(f"Loaded checkpoint: {args.checkpoint} ({model_cfg.name} on {device})")
+    print(f"Planned pairings: {len(pairings)} ({len(corruptions)} corruptions x {len(levels)} levels)")
 
     eval_dir = os.path.join(args.output_dir, f"{model_cfg.name}_{clean_cfg.name}_robustness_eval")
     reports_dir = os.path.join(eval_dir, "reports")
@@ -388,7 +495,9 @@ def main() -> None:
 
     clean_row: Dict[str, Any] = {
         "corruption": "clean",
+        "category": "clean",
         "level": "-",
+        "stochastic": False,
         "trials": 1,
         "correct": clean_correct,
         "total": clean_total,
@@ -403,20 +512,19 @@ def main() -> None:
     }
     print(f"Clean baseline | Acc: {clean_acc:.2f}% ({clean_correct}/{clean_total})")
 
-    # 4. Evaluate all 10 (corruption, level) pairings
+    # 4. Evaluate all (corruption, level) pairings
     pairing_rows: List[Dict[str, Any]] = []
-    for idx, (corruption, level) in enumerate(PAIRINGS, start=1):
+    for idx, (corruption, level) in enumerate(pairings, start=1):
         corr_tag = f"{corruption}{level}"
-        noise_level = level if corruption == "noise" else None
-        brightness_level = level if corruption == "brightness" else None
-        trials = args.noise_trials if corruption == "noise" else 1
+        is_stochastic = corruption in STOCHASTIC_CORRUPTIONS
+        trials = args.stochastic_trials if is_stochastic else 1
 
         corr_cfg = load_dataset_config(
             args.dataset,
             args.data_root,
             req_size,
-            noise_level=noise_level,
-            brightness_level=brightness_level,
+            corruption=corruption,
+            level=level,
         )
         if corr_cfg.num_classes != n_cls:
             raise RuntimeError(
@@ -439,7 +547,9 @@ def main() -> None:
             loader = make_eval_loader(
                 corr_cfg.test_dataset, bs, args.num_workers, pin_memory, trial_seed
             )
-            desc = f"[{idx}/{len(PAIRINGS)}] {corr_tag}" + (f" (trial {t + 1}/{trials})" if trials > 1 else "")
+            desc = f"[{idx}/{len(pairings)}] {corr_tag}" + (
+                f" (trial {t + 1}/{trials})" if trials > 1 else ""
+            )
             corr_preds, corr_targets = predict(model, loader, device, desc=desc)
 
             if not torch.equal(corr_targets, clean_targets):
@@ -479,7 +589,9 @@ def main() -> None:
 
         row: Dict[str, Any] = {
             "corruption": corruption,
+            "category": CORRUPTION_CATEGORIES[corruption],
             "level": level,
+            "stochastic": is_stochastic,
             "trials": trials,
             "correct": int(cm.diag().sum().item()),
             "total": int(cm.sum().item()),
@@ -494,7 +606,7 @@ def main() -> None:
         }
         pairing_rows.append(row)
         print(
-            f"[{idx:2d}/{len(PAIRINGS)}] {corr_tag:<12} | "
+            f"[{idx:2d}/{len(pairings)}] {corr_tag:<22} | "
             f"Acc: {acc_pct:6.2f}% ({row['accuracy_drop_pp']:+6.2f} pp) | "
             f"Perturb. Robustness: {rob_prob:.4f} ({rob_prob * 100:6.2f}%)"
         )
@@ -505,7 +617,8 @@ def main() -> None:
         model_name=model_cfg.name,
         dataset_name=clean_cfg.name,
         checkpoint_path=args.checkpoint,
-        noise_trials=args.noise_trials,
+        stochastic_trials=args.stochastic_trials,
+        corruptions_eval=corruptions,
         clean_row=clean_row,
         pairing_rows=pairing_rows,
     )
