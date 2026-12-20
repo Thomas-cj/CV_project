@@ -1,0 +1,32 @@
+Robustness Evaluation Summary
+=================================================================================
+Model        : resnet18
+Dataset      : places365_small
+Checkpoint   : ./outputs/resnet18_places365_small/resnet18_places365_small_finetuned.pth
+Noise trials : 3 (brightness is deterministic, 1 pass)
+Definition   : Perturbation Robustness = E_{eps ~ E}[ P_{(x,y) ~ D}( f(eps(x)) = f(x) ) ]
+
+Corruption             Lvl | Accuracy Drop(pp) | P(f(e(x))=f(x))  Robust%   Flip%
+---------------------------------------------------------------------------------
+clean                    - |   48.50%    +0.00 |          1.0000  100.00%   0.00%
+---------------------------------------------------------------------------------
+noise                    1 |   30.84%   +17.65 |          0.4561   45.61%  54.39%
+noise                    2 |   17.03%   +31.47 |          0.2334   23.34%  76.66%
+noise                    3 |    5.89%   +42.61 |          0.0749    7.49%  92.51%
+noise                    4 |    1.61%   +46.89 |          0.0192    1.92%  98.08%
+noise                    5 |    0.59%   +47.91 |          0.0069    0.69%  99.31%
+brightness               1 |   47.47%    +1.03 |          0.8842   88.42%  11.58%
+brightness               2 |   45.57%    +2.93 |          0.7911   79.11%  20.89%
+brightness               3 |   43.32%    +5.18 |          0.7088   70.88%  29.12%
+brightness               4 |   40.20%    +8.30 |          0.6324   63.24%  36.76%
+brightness               5 |   36.87%   +11.63 |          0.5618   56.18%  43.82%
+---------------------------------------------------------------------------------
+mean_noise (1-5)         - |   11.20%   +37.30 |          0.1581   15.81%  84.19%
+mean_brightness (1-5)    - |   42.69%    +5.81 |          0.7156   71.56%  28.44%
+mean_all_10              - |   26.94%   +21.56 |          0.4369   43.69%  56.31%
+
+Notes:
+  Drop(pp)        = Clean Accuracy - Corrupted Accuracy (percentage points)
+  P(f(e(x))=f(x)) = Fraction of validation predictions unchanged vs. clean baseline (1.0 = fully robust)
+  Flip%           = 100 * (1 - P(f(e(x))=f(x)))
+  mean_all_10     = Empirical E_{eps ~ E}[P(f(e(x)) = f(x))] assuming uniform E over the 10 pairings
