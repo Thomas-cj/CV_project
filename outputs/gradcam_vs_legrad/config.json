@@ -1,0 +1,46 @@
+{
+  "resnet_ckpt": "./outputs/resnet18_places365_small/resnet18_places365_small_finetuned.pth",
+  "deit_ckpt": "./outputs/deit_tiny_places365_small/deit_tiny_places365_small_finetuned.pth",
+  "dataset": "places365_small",
+  "data_root": "./data",
+  "output_dir": "./outputs/gradcam_vs_legrad",
+  "batch_size": 128,
+  "num_workers": 8,
+  "prefetch_factor": 4,
+  "precision": "auto",
+  "sim_size": 224,
+  "exact_224_sim": false,
+  "target": "pred",
+  "legrad_layers": "all",
+  "legrad_query_mode": "mean",
+  "legrad_layer_norm": "final",
+  "legrad_mult_attn": false,
+  "no_minmax": false,
+  "corruptions": [
+    "gaussian_noise",
+    "brightness"
+  ],
+  "levels": [
+    1,
+    5
+  ],
+  "max_images": 200,
+  "corruption_max_images": null,
+  "sample_indices": [
+    0,
+    500,
+    1000
+  ],
+  "seed": 42,
+  "resume": false,
+  "verify": true,
+  "write_per_image_csv": false,
+  "resolved_target": "pred",
+  "minmax_before_sim": true,
+  "precision_resolved": "bf16",
+  "image_size": 224,
+  "n_clean": 200,
+  "n_corruption": 200,
+  "fast_gradcam_enabled": true,
+  "sim_engine": "gram"
+}
