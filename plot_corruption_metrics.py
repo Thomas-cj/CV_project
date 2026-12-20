@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 """
-Plot 15 graphs (one per corruption) comparing Accuracy (%) and Perturbation
-Robustness (%) across severity levels (Clean + 1..5) from eval.py's
-summary_report.csv file(s).
+Plot 15 graphs (one per corruption) plus an averaged graph across all
+corruptions comparing Accuracy (%) and Perturbation Robustness (%) across
+severity levels (Clean + 1..5) from eval.py's summary_report.csv file(s).
 
 Usage:
-  # Single model (saves 15 PNGs + 3x5 overview grid in ./outputs/plots/resnet18/)
+  # Single model (saves 00_average_all_corruptions + 15 PNGs + 3x5 grid)
   python plot_corruption_metrics.py \
     --csv ./outputs/resnet18_places365_small_robustness_eval/summary_report.csv \
     --output-dir ./outputs/plots
 
-  # Single model with vector PDFs and point value labels
+  # Single model, averaged graph only with +/-1 SD band and vector PDF
   python plot_corruption_metrics.py \
     --csv ./summary_report.csv \
     --output-dir ./outputs/plots \
-    --also-pdf --annotate
+    --avg-only --avg-spread std --annotate --also-pdf
 
-  # Multiple models: generates 15 graphs per model AND 15 overlay comparison graphs
+  # Multiple models: per-model plots AND multi-model overlay plots (incl. averaged)
   python plot_corruption_metrics.py \
     --csv "ResNet-18=./outputs/resnet18_places365_small_robustness_eval/summary_report.csv" \
           "DeiT-Tiny=./outputs/deit_tiny_places365_small_robustness_eval/summary_report.csv" \
@@ -27,8 +27,10 @@ Usage:
 
 import argparse
 import csv
+import math
 import os
 import re
+import statistics
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -36,6 +38,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 import matplotlib.ticker as mticker
 
 CORRUPTION_ORDER: Tuple[str, ...] = (
@@ -138,6 +141,20 @@ class SeverityPoint:
 
 
 @dataclass
+class AveragePoint:
+    level: int
+    n_corruptions: int
+    acc_mean: float
+    acc_std: float
+    acc_q25: float
+    acc_q75: float
+    rob_mean: float
+    rob_std: float
+    rob_q25: float
+    rob_q75: float
+
+
+@dataclass
 class ModelSummary:
     slug: str
     display_name: str
@@ -168,8 +185,21 @@ def _parse_float(value: Optional[str]) -> Optional[float]:
     return float(s)
 
 
+def _percentile(sorted_vals: List[float], q: float) -> float:
+    """Linear-interpolated percentile matching numpy.percentile default."""
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    pos = (len(sorted_vals) - 1) * (q / 100.0)
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return sorted_vals[lo]
+    return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (pos - lo)
+
+
 def _infer_model_name(csv_path: str, clean_report_file: str) -> str:
-    # 1. Try report_file from the clean row, e.g., reports/resnet18_places365_small_report.txt
     if clean_report_file:
         stem = os.path.basename(clean_report_file)
         stem = re.sub(r"_report\.txt$", "", stem)
@@ -177,14 +207,12 @@ def _infer_model_name(csv_path: str, clean_report_file: str) -> str:
         if stem:
             return _prettify_model_id(stem)
 
-    # 2. Fallback to parent directory name, e.g., resnet18_places365_small_robustness_eval
     parent = os.path.basename(os.path.dirname(os.path.abspath(csv_path)))
     parent = re.sub(r"_robustness_eval$", "", parent)
     parent = re.sub(r"_places365.*$", "", parent)
     if parent and parent not in (".", "outputs", "data", "plots"):
         return _prettify_model_id(parent)
 
-    # 3. Last resort: CSV filename
     base = os.path.splitext(os.path.basename(csv_path))[0]
     return _prettify_model_id(base)
 
@@ -194,7 +222,6 @@ def parse_csv_arg(arg: str) -> Tuple[Optional[str], str]:
     if os.path.exists(arg) or "=" not in arg:
         return None, arg
     left, right = arg.split("=", 1)
-    # Guard against Windows drive paths or accidental '=' inside a bare path
     if "/" in left or "\\" in left:
         return None, arg
     return left.strip(), right.strip()
@@ -277,6 +304,61 @@ def load_summary_csv(label_override: Optional[str], csv_path: str) -> ModelSumma
     )
 
 
+def compute_averaged_series(
+    model: ModelSummary,
+) -> Tuple[List[AveragePoint], Tuple[float, float], int]:
+    """
+    Aggregate Accuracy (%) and Robustness (%) across all corruptions per level.
+    Returns (per_level_stats, (overall_acc_mean, overall_rob_mean), num_corruptions).
+    """
+    corrs = [c for c in CORRUPTION_ORDER if c in model.series]
+    if not corrs:
+        corrs = sorted(model.series.keys())
+
+    by_level_acc: Dict[int, List[float]] = {}
+    by_level_rob: Dict[int, List[float]] = {}
+    all_acc: List[float] = []
+    all_rob: List[float] = []
+
+    for c in corrs:
+        for p in model.series[c]:
+            by_level_acc.setdefault(p.level, []).append(p.accuracy_pct)
+            by_level_rob.setdefault(p.level, []).append(p.robust_pct)
+            all_acc.append(p.accuracy_pct)
+            all_rob.append(p.robust_pct)
+
+    avg_points: List[AveragePoint] = []
+    counts_seen = set()
+    for lvl in sorted(by_level_acc.keys()):
+        accs = sorted(by_level_acc[lvl])
+        robs = sorted(by_level_rob[lvl])
+        counts_seen.add(len(accs))
+        avg_points.append(
+            AveragePoint(
+                level=lvl,
+                n_corruptions=len(accs),
+                acc_mean=sum(accs) / len(accs),
+                acc_std=statistics.stdev(accs) if len(accs) > 1 else 0.0,
+                acc_q25=_percentile(accs, 25.0),
+                acc_q75=_percentile(accs, 75.0),
+                rob_mean=sum(robs) / len(robs),
+                rob_std=statistics.stdev(robs) if len(robs) > 1 else 0.0,
+                rob_q25=_percentile(robs, 25.0),
+                rob_q75=_percentile(robs, 75.0),
+            )
+        )
+
+    if len(counts_seen) > 1:
+        print(
+            f"Note: {model.display_name} has unequal corruption counts across levels: "
+            f"{ {pt.level: pt.n_corruptions for pt in avg_points} }"
+        )
+
+    overall_acc = sum(all_acc) / len(all_acc) if all_acc else 0.0
+    overall_rob = sum(all_rob) / len(all_rob) if all_rob else 0.0
+    return avg_points, (overall_acc, overall_rob), len(corrs)
+
+
 def _xy_for_model(
     model: ModelSummary, corr: str, include_clean: bool
 ) -> Tuple[List[int], List[float], List[float], List[float], List[float]]:
@@ -334,7 +416,6 @@ def plot_corruption_on_ax(
                 zorder=1,
             )
 
-        # Highlight gap between Robustness and Accuracy
         ax.fill_between(xs, ys_acc, ys_rob, color="#7f8c8d", alpha=0.10, zorder=1)
 
         lw = 1.7 if compact else 2.3
@@ -365,27 +446,7 @@ def plot_corruption_on_ax(
             )
 
         if annotate and not compact:
-            for x, ya, yr in zip(xs, ys_acc, ys_rob):
-                # Place the higher value above and lower value below to prevent label collisions
-                if yr >= ya:
-                    yr_off, yr_va = 8, "bottom"
-                    ya_off, ya_va = -11, "top"
-                else:
-                    ya_off, ya_va = 8, "bottom"
-                    yr_off, yr_va = -11, "top"
-                # Clamp bottom label slightly when values sit near 0%
-                if ya < 4.5 and ya_va == "top":
-                    ya_off, ya_va = -3 if yr - ya > 8 else 18, "top" if yr - ya > 8 else "bottom"
-                ax.annotate(
-                    f"{yr:.1f}%", (x, yr), xytext=(0, yr_off),
-                    textcoords="offset points", ha="center", va=yr_va,
-                    fontsize=7.8, color=ROB_COLOR, fontweight="semibold",
-                )
-                ax.annotate(
-                    f"{ya:.1f}%", (x, ya), xytext=(0, ya_off),
-                    textcoords="offset points", ha="center", va=ya_va,
-                    fontsize=7.8, color=ACC_COLOR, fontweight="semibold",
-                )
+            _annotate_pair_points(ax, xs, ys_acc, ys_rob, fontsize=7.8)
     else:
         lw = 1.6 if compact else 2.1
         ms = 4.0 if compact else 5.5
@@ -416,32 +477,7 @@ def plot_corruption_on_ax(
                     linewidth=lw, markersize=ms, zorder=4,
                 )
 
-    # Vertical separator after Clean baseline (x=0)
-    if include_clean:
-        ax.axvline(0.5, color="#bbbbbb", linestyle="--", linewidth=0.9, zorder=0)
-        ax.set_xticks([0, 1, 2, 3, 4, 5])
-        ax.set_xticklabels(["Clean", "1", "2", "3", "4", "5"])
-        ax.set_xlim(-0.3, 5.3)
-    else:
-        ax.set_xticks([1, 2, 3, 4, 5])
-        ax.set_xticklabels(["1", "2", "3", "4", "5"])
-        ax.set_xlim(0.75, 5.25)
-
-    # Y-axis range
-    if auto_ylim and all_ys:
-        y_min = max(0.0, min(all_ys) - 5.0)
-        y_max = min(105.0, max(all_ys) + 8.0)
-        ax.set_ylim(y_min, y_max)
-    else:
-        ax.set_ylim(0, 105)
-        ax.yaxis.set_major_locator(mticker.MultipleLocator(20))
-
-    ax.grid(axis="y", color="#e0e0e0", linewidth=0.7, zorder=0)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_color("#888888")
-    ax.spines["bottom"].set_color("#888888")
-    ax.tick_params(labelsize=8.5 if compact else 9.5, colors="#222222")
+    _style_severity_axes(ax, include_clean=include_clean, auto_ylim=auto_ylim, all_ys=all_ys, compact=compact)
 
     title_str = DISPLAY_NAMES.get(corr, corr.replace("_", " ").title())
     if compact:
@@ -479,7 +515,131 @@ def plot_corruption_on_ax(
             )
 
 
-def _add_legend(ax_or_fig, models: List[ModelSummary], is_figure: bool = False) -> None:
+def _annotate_pair_points(
+    ax: plt.Axes,
+    xs: List[int],
+    ys_acc: List[float],
+    ys_rob: List[float],
+    fontsize: float = 8.0,
+) -> None:
+    for x, ya, yr in zip(xs, ys_acc, ys_rob):
+        if yr >= ya:
+            yr_off, yr_va = 8, "bottom"
+            ya_off, ya_va = -11, "top"
+        else:
+            ya_off, ya_va = 8, "bottom"
+            yr_off, yr_va = -11, "top"
+
+        # Keep labels inside the [0, 105] axis frame near 0% and 100%
+        if yr > 96.0 and abs(yr - ya) > 8.0:
+            yr_off, yr_va = -11, "top"
+        if ya > 96.0 and abs(ya - yr) > 8.0:
+            ya_off, ya_va = -11, "top"
+        if min(ya, yr) < 4.5:
+            if yr >= ya:
+                ya_off, ya_va = (-3, "top") if yr - ya > 8.0 else (18, "bottom")
+            else:
+                yr_off, yr_va = (-3, "top") if ya - yr > 8.0 else (18, "bottom")
+
+        ax.annotate(
+            f"{yr:.1f}%", (x, yr), xytext=(0, yr_off),
+            textcoords="offset points", ha="center", va=yr_va,
+            fontsize=fontsize, color=ROB_COLOR, fontweight="semibold",
+        )
+        ax.annotate(
+            f"{ya:.1f}%", (x, ya), xytext=(0, ya_off),
+            textcoords="offset points", ha="center", va=ya_va,
+            fontsize=fontsize, color=ACC_COLOR, fontweight="semibold",
+        )
+
+
+def _style_severity_axes(
+    ax: plt.Axes,
+    include_clean: bool,
+    auto_ylim: bool,
+    all_ys: List[float],
+    compact: bool = False,
+) -> None:
+    if include_clean:
+        ax.axvline(0.5, color="#bbbbbb", linestyle="--", linewidth=0.9, zorder=0)
+        ax.set_xticks([0, 1, 2, 3, 4, 5])
+        ax.set_xticklabels(["Clean", "1", "2", "3", "4", "5"])
+        ax.set_xlim(-0.3, 5.3)
+    else:
+        ax.set_xticks([1, 2, 3, 4, 5])
+        ax.set_xticklabels(["1", "2", "3", "4", "5"])
+        ax.set_xlim(0.75, 5.25)
+
+    if auto_ylim and all_ys:
+        y_min = max(0.0, min(all_ys) - 5.0)
+        y_max = min(105.0, max(all_ys) + 8.0)
+        ax.set_ylim(y_min, y_max)
+    else:
+        ax.set_ylim(0, 105)
+        ax.yaxis.set_major_locator(mticker.MultipleLocator(20))
+
+    ax.grid(axis="y", color="#e0e0e0", linewidth=0.7, zorder=0)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#888888")
+    ax.spines["bottom"].set_color("#888888")
+    ax.tick_params(labelsize=8.5 if compact else 9.5, colors="#222222")
+
+
+def _extract_avg_arrays(
+    model: ModelSummary,
+    avg_points: List[AveragePoint],
+    include_clean: bool,
+    spread_mode: str,
+) -> Tuple[List[int], List[float], List[float], List[float], List[float], List[float], List[float]]:
+    xs: List[int] = []
+    acc_m: List[float] = []
+    acc_lo: List[float] = []
+    acc_hi: List[float] = []
+    rob_m: List[float] = []
+    rob_lo: List[float] = []
+    rob_hi: List[float] = []
+
+    if include_clean and model.clean_acc_pct is not None:
+        xs.append(0)
+        acc_m.append(model.clean_acc_pct)
+        acc_lo.append(model.clean_acc_pct)
+        acc_hi.append(model.clean_acc_pct)
+        rob_m.append(model.clean_rob_pct)
+        rob_lo.append(model.clean_rob_pct)
+        rob_hi.append(model.clean_rob_pct)
+
+    for pt in avg_points:
+        xs.append(pt.level)
+        acc_m.append(pt.acc_mean)
+        rob_m.append(pt.rob_mean)
+        if spread_mode == "std":
+            acc_lo.append(max(0.0, pt.acc_mean - pt.acc_std))
+            acc_hi.append(min(100.0, pt.acc_mean + pt.acc_std))
+            rob_lo.append(max(0.0, pt.rob_mean - pt.rob_std))
+            rob_hi.append(min(100.0, pt.rob_mean + pt.rob_std))
+        elif spread_mode == "iqr":
+            acc_lo.append(pt.acc_q25)
+            acc_hi.append(pt.acc_q75)
+            rob_lo.append(pt.rob_q25)
+            rob_hi.append(pt.rob_q75)
+        else:
+            acc_lo.append(pt.acc_mean)
+            acc_hi.append(pt.acc_mean)
+            rob_lo.append(pt.rob_mean)
+            rob_hi.append(pt.rob_mean)
+
+    return xs, acc_m, acc_lo, acc_hi, rob_m, rob_lo, rob_hi
+
+
+def _add_legend(
+    ax_or_fig,
+    models: List[ModelSummary],
+    is_figure: bool = False,
+    show_clean_in_label: bool = False,
+    spread_label: Optional[str] = None,
+    loc: str = "best",
+) -> None:
     if len(models) == 1:
         handles = [
             Line2D([0], [0], color=ROB_COLOR, linestyle="--", marker="s", linewidth=2.1, markersize=5.8,
@@ -492,18 +652,30 @@ def _add_legend(ax_or_fig, models: List[ModelSummary], is_figure: bool = False) 
                 Line2D([0], [0], color=ACC_COLOR, linestyle=":", linewidth=1.2, alpha=0.6,
                        label=f"Clean Accuracy ({models[0].clean_acc_pct:.2f}%)")
             )
+        if spread_label:
+            handles.append(
+                Patch(facecolor="#666666", edgecolor="none", alpha=0.18, label=spread_label)
+            )
     else:
-        handles = [
-            Line2D([0], [0], color=MODEL_COLORS[i % len(MODEL_COLORS)], linestyle="-",
-                   linewidth=2.4, label=m.display_name)
-            for i, m in enumerate(models)
-        ]
+        handles = []
+        for i, m in enumerate(models):
+            lbl = m.display_name
+            if show_clean_in_label and m.clean_acc_pct is not None:
+                lbl = f"{m.display_name} (Clean: {m.clean_acc_pct:.2f}%)"
+            handles.append(
+                Line2D([0], [0], color=MODEL_COLORS[i % len(MODEL_COLORS)], linestyle="-",
+                       linewidth=2.4, label=lbl)
+            )
         handles.extend([
             Line2D([0], [0], color="#333333", linestyle="-", marker="o",
                    linewidth=1.8, markersize=5.5, label="Accuracy (%)"),
             Line2D([0], [0], color="#333333", linestyle="--", marker="s",
                    linewidth=1.8, markersize=5.2, label="Robustness (%)"),
         ])
+        if spread_label:
+            handles.append(
+                Patch(facecolor="#666666", edgecolor="none", alpha=0.15, label=spread_label)
+            )
 
     if is_figure:
         ax_or_fig.legend(
@@ -512,7 +684,7 @@ def _add_legend(ax_or_fig, models: List[ModelSummary], is_figure: bool = False) 
         )
     else:
         ax_or_fig.legend(
-            handles=handles, loc="best", frameon=True,
+            handles=handles, loc=loc, frameon=True,
             facecolor="white", edgecolor="#dddddd", framealpha=0.92, fontsize=8.8,
         )
 
@@ -522,6 +694,138 @@ def _save_fig(fig: plt.Figure, out_path_no_ext: str, fmt: str, also_pdf: bool, d
     fig.savefig(primary, dpi=dpi, bbox_inches="tight", facecolor="white")
     if also_pdf and fmt.lower() != "pdf":
         fig.savefig(f"{out_path_no_ext}.pdf", dpi=dpi, bbox_inches="tight", facecolor="white")
+
+
+def save_averaged_graph(
+    models: List[ModelSummary],
+    out_dir: str,
+    include_clean: bool,
+    auto_ylim: bool,
+    annotate: bool,
+    avg_spread: str,
+    fmt: str,
+    also_pdf: bool,
+    dpi: int,
+) -> None:
+    """Save 00_average_all_corruptions averaging all corruptions per severity level."""
+    os.makedirs(out_dir, exist_ok=True)
+    single_model = len(models) == 1
+    spread_mode = ("iqr" if single_model else "none") if avg_spread == "auto" else avg_spread
+
+    spread_label: Optional[str] = None
+    if spread_mode == "iqr":
+        spread_label = "25th–75th pct. across corruptions (IQR)"
+    elif spread_mode == "std":
+        spread_label = "±1 SD across corruptions (clamped 0–100%)"
+
+    fig, ax = plt.subplots(figsize=(7.2, 4.7), facecolor="white")
+    all_ys: List[float] = []
+    n_corrs_list: List[int] = []
+    summary_parts: List[str] = []
+
+    if single_model:
+        m = models[0]
+        avg_points, (overall_acc, overall_rob), n_corrs = compute_averaged_series(m)
+        n_corrs_list.append(n_corrs)
+        xs, acc_m, acc_lo, acc_hi, rob_m, rob_lo, rob_hi = _extract_avg_arrays(
+            m, avg_points, include_clean, spread_mode
+        )
+        all_ys.extend(acc_lo + acc_hi + rob_lo + rob_hi)
+
+        if include_clean and m.clean_acc_pct is not None:
+            ax.axhline(
+                m.clean_acc_pct, color=ACC_COLOR, linestyle=":",
+                linewidth=1.0, alpha=0.45, zorder=1,
+            )
+
+        if spread_mode != "none":
+            ax.fill_between(xs, rob_lo, rob_hi, color=ROB_COLOR, alpha=0.14, linewidth=0, zorder=1)
+            ax.fill_between(xs, acc_lo, acc_hi, color=ACC_COLOR, alpha=0.14, linewidth=0, zorder=1)
+        else:
+            ax.fill_between(xs, acc_m, rob_m, color="#7f8c8d", alpha=0.10, zorder=1)
+
+        ax.plot(
+            xs, rob_m, color=ROB_COLOR, linestyle="--", marker="s",
+            linewidth=2.4, markersize=6.4, zorder=3,
+        )
+        ax.plot(
+            xs, acc_m, color=ACC_COLOR, linestyle="-", marker="o",
+            linewidth=2.4, markersize=6.4, zorder=4,
+        )
+
+        if annotate:
+            _annotate_pair_points(ax, xs, acc_m, rob_m, fontsize=8.0)
+
+        ax.set_title(
+            f"All {n_corrs} Corruptions (Averaged) — {m.display_name}",
+            fontsize=12.8, fontweight="bold", color="#111111", pad=18,
+        )
+        clean_note = f"  •  Clean Acc {m.clean_acc_pct:.2f}%" if m.clean_acc_pct is not None else ""
+        ax.text(
+            0.5, 1.02,
+            f"Mean (L1–5): Acc {overall_acc:.2f}%  •  Robust {overall_rob:.2f}%{clean_note}",
+            transform=ax.transAxes, ha="center", va="bottom",
+            fontsize=9.1, fontweight="semibold", color="#444444",
+        )
+    else:
+        for idx, m in enumerate(models):
+            color = MODEL_COLORS[idx % len(MODEL_COLORS)]
+            avg_points, (overall_acc, overall_rob), n_corrs = compute_averaged_series(m)
+            if not avg_points:
+                continue
+            n_corrs_list.append(n_corrs)
+            summary_parts.append(f"{m.display_name}: Acc {overall_acc:.2f}% / Rob {overall_rob:.2f}%")
+            xs, acc_m, acc_lo, acc_hi, rob_m, rob_lo, rob_hi = _extract_avg_arrays(
+                m, avg_points, include_clean, spread_mode
+            )
+            all_ys.extend(acc_lo + acc_hi + rob_lo + rob_hi)
+
+            if spread_mode != "none":
+                ax.fill_between(xs, rob_lo, rob_hi, color=color, alpha=0.08, linewidth=0, zorder=1)
+                ax.fill_between(xs, acc_lo, acc_hi, color=color, alpha=0.08, linewidth=0, zorder=1)
+
+            ax.plot(
+                xs, rob_m, color=color, linestyle="--", marker="s",
+                linewidth=2.2, markersize=5.8, alpha=0.9, zorder=3,
+            )
+            ax.plot(
+                xs, acc_m, color=color, linestyle="-", marker="o",
+                linewidth=2.2, markersize=5.8, zorder=4,
+            )
+
+        n_label = f"{n_corrs_list[0]}" if n_corrs_list and len(set(n_corrs_list)) == 1 else "All"
+        names = " vs. ".join(m.display_name for m in models)
+        ax.set_title(
+            f"All {n_label} Corruptions (Averaged) — {names}",
+            fontsize=12.6, fontweight="bold", color="#111111", pad=18,
+        )
+        subtitle = (
+            "  |  ".join(summary_parts)
+            if len(summary_parts) <= 2
+            else f"Unweighted mean across {n_label} corruptions per severity level"
+        )
+        ax.text(
+            0.5, 1.02, subtitle,
+            transform=ax.transAxes, ha="center", va="bottom",
+            fontsize=8.9, fontweight="semibold", color="#444444",
+        )
+
+    _style_severity_axes(ax, include_clean=include_clean, auto_ylim=auto_ylim, all_ys=all_ys, compact=False)
+    ax.set_xlabel("Corruption Severity Level", fontsize=10.5, labelpad=6)
+    ax.set_ylabel("Percentage (%)", fontsize=10.5, labelpad=6)
+    _add_legend(
+        ax,
+        models,
+        is_figure=False,
+        show_clean_in_label=not single_model,
+        spread_label=spread_label,
+        loc="best" if auto_ylim else "upper right",
+    )
+
+    fig.tight_layout()
+    _save_fig(fig, os.path.join(out_dir, "00_average_all_corruptions"), fmt, also_pdf, dpi)
+    plt.close(fig)
+    print(f"Saved averaged corruption plot to: {os.path.join(out_dir, f'00_average_all_corruptions.{fmt}')}")
 
 
 def save_15_individual_and_grid(
@@ -542,7 +846,6 @@ def save_15_individual_and_grid(
         c for c in CORRUPTION_ORDER if any(c in m.series for m in models)
     ]
 
-    # 1. Save 15 individual corruption graphs
     for idx, corr in enumerate(present_corrs, start=1):
         fig, ax = plt.subplots(figsize=(6.8, 4.4), facecolor="white")
         plot_corruption_on_ax(
@@ -554,12 +857,11 @@ def save_15_individual_and_grid(
         )
         ax.set_xlabel("Corruption Severity Level", fontsize=10.5, labelpad=6)
         ax.set_ylabel("Percentage (%)", fontsize=10.5, labelpad=6)
-        _add_legend(ax, models, is_figure=False)
+        _add_legend(ax, models, is_figure=False, show_clean_in_label=len(models) > 1)
         fig.tight_layout()
         _save_fig(fig, os.path.join(out_dir, f"{idx:02d}_{corr}"), fmt, also_pdf, dpi)
         plt.close(fig)
 
-    # 2. Save combined overview grid (3x5 or 5x3)
     if not skip_grid and present_corrs:
         nrows, ncols = (3, 5) if grid_shape == "3x5" else (5, 3)
         figsize = (17.5, 9.6) if grid_shape == "3x5" else (12.0, 15.2)
@@ -591,7 +893,7 @@ def save_15_individual_and_grid(
             y=0.985,
             color="#111111",
         )
-        _add_legend(fig, models, is_figure=True)
+        _add_legend(fig, models, is_figure=True, show_clean_in_label=len(models) > 1)
         fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.91])
         _save_fig(fig, os.path.join(out_dir, "all_15_corruptions_grid"), fmt, also_pdf, dpi)
         plt.close(fig)
@@ -601,7 +903,7 @@ def save_15_individual_and_grid(
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Plot 15 graphs comparing % Accuracy and % Robustness per corruption."
+        description="Plot 15 graphs + an averaged graph comparing % Accuracy and % Robustness."
     )
     p.add_argument(
         "--csv",
@@ -618,13 +920,24 @@ def parse_args() -> argparse.Namespace:
         "--layout",
         choices=("per-model", "overlay", "both"),
         default="both",
-        help="per-model: 15 plots inside each model's folder; overlay: 15 multi-model plots; both: all (default).",
+        help="per-model: plots inside each model's folder; overlay: multi-model plots; both: all (default).",
     )
     p.add_argument("--no-clean", action="store_true", help="Omit Clean (level 0) anchor point.")
     p.add_argument("--auto-ylim", action="store_true", help="Auto-scale y-axis per plot instead of fixed 0-105%%.")
     p.add_argument("--annotate", action="store_true", help="Annotate numeric values on single-model plots.")
+    p.add_argument(
+        "--avg-spread",
+        choices=("auto", "none", "iqr", "std"),
+        default="auto",
+        help="Spread shading across corruptions on averaged plot (auto = IQR on single-model, none on overlay).",
+    )
+    p.add_argument(
+        "--avg-only",
+        action="store_true",
+        help="Generate only the averaged corruption graph(s), skipping the 15 individual plots and grid.",
+    )
     p.add_argument("--grid-shape", choices=("3x5", "5x3"), default="3x5", help="Shape of combined overview figure.")
-    p.add_argument("--skip-grid", action="store_true", help="Only save the 15 individual graphs (no overview grid).")
+    p.add_argument("--skip-grid", action="store_true", help="Only save individual graphs (no overview grid).")
     p.add_argument("--format", dest="fmt", choices=("png", "pdf", "svg"), default="png", help="Primary output format.")
     p.add_argument("--also-pdf", action="store_true", help="Also save vector PDF alongside non-PDF output.")
     p.add_argument("--dpi", type=int, default=200, help="DPI for raster output (default: 200).")
@@ -643,38 +956,64 @@ def main() -> None:
         clean_str = f"{m.clean_acc_pct:.2f}%" if m.clean_acc_pct is not None else "n/a"
         print(f"  - {m.display_name} ({m.slug}): {len(m.series)} corruptions, clean acc={clean_str}  [{m.csv_path}]")
 
-    # Per-model folders (15 graphs per model)
+    # Per-model folders
     if args.layout in ("per-model", "both"):
         for m in models:
-            save_15_individual_and_grid(
+            model_dir = os.path.join(args.output_dir, m.slug)
+            if not args.avg_only:
+                save_15_individual_and_grid(
+                    models=[m],
+                    out_dir=model_dir,
+                    title_suffix=m.display_name,
+                    include_clean=not args.no_clean,
+                    auto_ylim=args.auto_ylim,
+                    annotate=args.annotate,
+                    fmt=args.fmt,
+                    also_pdf=args.also_pdf,
+                    dpi=args.dpi,
+                    grid_shape=args.grid_shape,
+                    skip_grid=args.skip_grid,
+                )
+            save_averaged_graph(
                 models=[m],
-                out_dir=os.path.join(args.output_dir, m.slug),
-                title_suffix=m.display_name,
+                out_dir=model_dir,
                 include_clean=not args.no_clean,
                 auto_ylim=args.auto_ylim,
                 annotate=args.annotate,
+                avg_spread=args.avg_spread,
+                fmt=args.fmt,
+                also_pdf=args.also_pdf,
+                dpi=args.dpi,
+            )
+
+    # Multi-model overlay folder (when 2+ CSVs are passed)
+    if len(models) > 1 and args.layout in ("overlay", "both"):
+        comp_dir = os.path.join(args.output_dir, "comparison")
+        names = " vs. ".join(m.display_name for m in models)
+        if not args.avg_only:
+            save_15_individual_and_grid(
+                models=models,
+                out_dir=comp_dir,
+                title_suffix=names,
+                include_clean=not args.no_clean,
+                auto_ylim=args.auto_ylim,
+                annotate=False,
                 fmt=args.fmt,
                 also_pdf=args.also_pdf,
                 dpi=args.dpi,
                 grid_shape=args.grid_shape,
                 skip_grid=args.skip_grid,
             )
-
-    # Multi-model overlay folder (only needed when 2+ CSVs are passed)
-    if len(models) > 1 and args.layout in ("overlay", "both"):
-        names = " vs. ".join(m.display_name for m in models)
-        save_15_individual_and_grid(
+        save_averaged_graph(
             models=models,
-            out_dir=os.path.join(args.output_dir, "comparison"),
-            title_suffix=names,
+            out_dir=comp_dir,
             include_clean=not args.no_clean,
             auto_ylim=args.auto_ylim,
             annotate=False,
+            avg_spread=args.avg_spread,
             fmt=args.fmt,
             also_pdf=args.also_pdf,
             dpi=args.dpi,
-            grid_shape=args.grid_shape,
-            skip_grid=args.skip_grid,
         )
 
 
