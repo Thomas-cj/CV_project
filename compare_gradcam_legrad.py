@@ -39,10 +39,10 @@ Usage:
     --resnet-ckpt ./outputs/resnet18_places365_small/resnet18_places365_small_finetuned.pth \
     --deit-ckpt   ./outputs/deit_tiny_places365_small/deit_tiny_places365_small_finetuned.pth \
     --data-root ./data \
-    --output-dir ./outputs/gradcam_vs_legrad_pred \
+    --output-dir ./outputs/gradcam_vs_legrad_gt \
     --batch-size 128 \
     --num-workers 8 \
-    --target pred \
+    --target gt \
     --verify \
     --resume
 
@@ -55,7 +55,7 @@ Usage:
     --batch-size 128 \
     --num-workers 8 \
     --corruption-max-images 3650 \
-    --target pred \
+    --target gt \
     --resume
 
   # 4. Same run explaining the ground-truth label for both models
