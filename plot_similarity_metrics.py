@@ -21,8 +21,8 @@ Usage:
 
   # Explicit paths with annotations on individual curves
   python plot_similarity_metrics.py \
-    --csv ./outputs/gradcam_vs_legrad_pred/summary_similarity.csv \
-    --npz ./outputs/gradcam_vs_legrad_pred/per_image_similarity.npz \
+    --csv ./outputs/gradcam_vs_legrad_gt/summary_similarity.csv \
+    --npz ./outputs/gradcam_vs_legrad_gt/per_image_similarity.npz \
     --output-dir ./outputs/similarity_plots \
     --annotate --also-pdf
 
